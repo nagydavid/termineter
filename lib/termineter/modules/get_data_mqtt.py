@@ -35,6 +35,15 @@ class Module(TermineterModuleOptical):
             "L2_V",
             "L3_A",
             "L3_V",
+            "L1_W",
+            "L2_W",
+            "L3_W",
+            "L1_PF",
+            "L2_PF",
+            "L3_PF",
+            "Reactive_Now",
+            "Apparent_Now",
+            "Frequency",
         ]
 
         self.publish_initial_configurations(self.sensor_types)
@@ -112,6 +121,15 @@ class Module(TermineterModuleOptical):
                 "measurement",
                 "voltage",
             ),
+            "L1_W": ("mdi:flash", "Phase 1 Power", "W", "measurement", "power"),
+            "L2_W": ("mdi:flash", "Phase 2 Power", "W", "measurement", "power"),
+            "L3_W": ("mdi:flash", "Phase 3 Power", "W", "measurement", "power"),
+            "L1_PF": ("mdi:angle-acute", "Phase 1 Power Factor", "%", "measurement", "power_factor"),
+            "L2_PF": ("mdi:angle-acute", "Phase 2 Power Factor", "%", "measurement", "power_factor"),
+            "L3_PF": ("mdi:angle-acute", "Phase 3 Power Factor", "%", "measurement", "power_factor"),
+            "Reactive_Now": ("mdi:sine-wave", "Reactive Power", "var", "measurement", "reactive_power"),
+            "Apparent_Now": ("mdi:flash-outline", "Apparent Power", "VA", "measurement", "apparent_power"),
+            "Frequency": ("mdi:current-ac", "Frequency", "Hz", "measurement", "frequency"),
         }
         if key in config_details:
             icon, name, unit, state_class, device_class = config_details[key]
@@ -153,7 +171,7 @@ class Module(TermineterModuleOptical):
             self.publish(data_topic, value, qos=0, retain=False)
             self.frmwk.print_status(f"Data published to {data_topic}: {value}")
 
-    def parse_input_buffer(self, byte, table_id):
+    def parse_input_buffer(self, byte, table_id, offset=0):
         """Parses the input buffer and returns a dictionary of values based on table_id."""
         try:
             if len(byte) < 36:
@@ -164,6 +182,12 @@ class Module(TermineterModuleOptical):
                 data = {
                     "Fwd_kWh": int32_values[0] / 1000,
                     "Rev_kWh": int32_values[1] / 1000,
+                }
+            elif table_id == 28 and offset == 104:
+                data = {
+                    "L1_W": int32_values[0],
+                    "L2_W": int32_values[1],
+                    "L3_W": int32_values[2],
                 }
             elif table_id == 28:
                 data = {
@@ -176,6 +200,15 @@ class Module(TermineterModuleOptical):
                     "L2_V": int32_values[8] / 1000,
                     "L3_V": int32_values[9] / 1000,
                 }
+                if len(int32_values) >= 15:
+                    data.update({
+                        "Reactive_Now": int32_values[3],
+                        "L1_PF": int32_values[10] / 10,
+                        "Frequency": int32_values[11] / 1000,
+                        "Apparent_Now": int32_values[12],
+                        "L2_PF": int32_values[13] / 10,
+                        "L3_PF": int32_values[14] / 10,
+                    })
 
             self.frmwk.print_status(f"Parsed data for table_id {table_id}: {data}")
             return data
@@ -183,13 +216,13 @@ class Module(TermineterModuleOptical):
             self.frmwk.print_error(f"Error converting data to bytes for table_id {table_id}: {e}")
             return {}
 
-    def read_and_process_data(self, conn, table_id, octet):
+    def read_and_process_data(self, conn, table_id, octet, offset=0):
         """Utility method to read table data, log, parse, and process."""
         try:
-            data = conn.get_table_part(table_id, octet, 0)
+            data = conn.get_table_part(table_id, octet, offset)
             self.frmwk.print_hexdump(data)
             self.frmwk.print_status('Read ' + str(len(data)) + ' bytes')
-            parsed_data = self.parse_input_buffer(data, table_id)
+            parsed_data = self.parse_input_buffer(data, table_id, offset)
             if parsed_data:
                 self.publish_data(parsed_data)
 
@@ -199,4 +232,5 @@ class Module(TermineterModuleOptical):
     def run(self):
         conn = self.frmwk.serial_connection
         self.read_and_process_data(conn, 23, 8)
-        self.read_and_process_data(conn, 28, 40)
+        self.read_and_process_data(conn, 28, 60)
+        self.read_and_process_data(conn, 28, 12, 104)
